@@ -11,12 +11,6 @@ Browse your sources, sign with your own certificate or Apple ID, and install.</p
 <a href="https://github.com/mirazbakis/Odysseus/releases/latest">What's new</a>
 </p>
 
-<p align="center">
-<img src="Images/discover.png" width="260" alt="Discover, with featured and new apps">
-&nbsp;&nbsp;
-<img src="Images/files.png" width="260" alt="The file manager">
-</p>
-
 ## One tap from store to Home Screen
 
 Odysseus puts every app from your sources in one catalog. Tap **Get**, and it downloads, signs and installs the app.
