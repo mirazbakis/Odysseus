@@ -7,6 +7,7 @@
 
 import SwiftUI
 import NimbleViews
+import UniformTypeIdentifiers
 
 // MARK: - View
 struct SigningTweaksView: View {
@@ -46,6 +47,8 @@ struct SigningTweaksView: View {
 						.font(.footnote)
 						.foregroundColor(.disabled())
 				}
+			} footer: {
+				Text(.localized("Add .dylib or .deb files, or a .zip with a .framework or .bundle inside."))
 			}
 		}
 		.toolbar {
@@ -59,12 +62,21 @@ struct SigningTweaksView: View {
 		}
 		.sheet(isPresented: $_isAddingPresenting) {
 			FileImporterRepresentableView(
-				allowedContentTypes: [.dylib, .deb],
+				allowedContentTypes: UTType.tweakFiles,
 				allowsMultipleSelection: true,
 				onDocumentsPicked: { urls in
 					guard !urls.isEmpty else { return }
 					
-					for url in urls {
+					let supported = ["dylib", "deb", "zip"]
+					let others = urls.filter { !supported.contains($0.pathExtension.lowercased()) }
+					if !others.isEmpty {
+						UIAlertController.showAlertWithOk(
+							title: .localized("Unsupported File"),
+							message: .localized("Add .dylib or .deb files, or a .zip with a .framework or .bundle inside.")
+						)
+					}
+					
+					for url in urls where supported.contains(url.pathExtension.lowercased()) {
 						FileManager.default.moveAndStore(url, with: "FeatherTweak") { url in
 							options.injectionFiles.append(url)
 						}

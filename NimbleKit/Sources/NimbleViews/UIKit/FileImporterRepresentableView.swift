@@ -44,6 +44,7 @@ public struct FileImporterRepresentableView: UIViewControllerRepresentable {
 		}
 		
 		public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+			urls.forEach { _ = $0.startAccessingSecurityScopedResource() }
 			onDocumentsPicked(urls)
 		}
 		

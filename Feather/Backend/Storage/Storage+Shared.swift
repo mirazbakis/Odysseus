@@ -26,11 +26,37 @@ extension Storage {
 			if let url = getUuidDirectory(for: app) {
 				try? FileManager.default.removeItem(at: url)
 			}
+			let uuid = app.uuid
 			if let object = app as? NSManagedObject {
 				context.delete(object)
 			}
 			saveContext()
+			
+			Task { @MainActor in
+				ODAppRecords.shared[uuid] = nil
+				if let uuid, ODAppleIDSignedApps.shared.info(for: uuid) != nil {
+					ODAppleIDSignedApps.shared.set(nil, for: uuid)
+					ODExpiryReminderScheduler.reschedule()
+				}
+			}
 		}
+	}
+	
+	/// Signed apps, newest first.
+	func signedApps() -> [Signed] {
+		let request: NSFetchRequest<Signed> = Signed.fetchRequest()
+		request.sortDescriptors = [NSSortDescriptor(keyPath: \Signed.date, ascending: false)]
+		return (try? context.fetch(request)) ?? []
+	}
+	
+	func app(uuid: String) -> AppInfoPresentable? {
+		let predicate = NSPredicate(format: "uuid == %@", uuid)
+		let signed: NSFetchRequest<Signed> = Signed.fetchRequest()
+		signed.predicate = predicate
+		if let app = try? context.fetch(signed).first { return app }
+		let imported: NSFetchRequest<Imported> = Imported.fetchRequest()
+		imported.predicate = predicate
+		return try? context.fetch(imported).first
 	}
 	
 	func getCertificate(from app: AppInfoPresentable) -> CertificatePair? {

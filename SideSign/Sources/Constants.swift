@@ -16,6 +16,9 @@ public enum Constants {
         public static let headerVersion  = "1.0.1"
         public static let authApp        = "com.apple.gs.xcode.auth"
         public static let userAgent      = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)"
+        // Apple answers sign-ins that don't name their app with -20970 since 2026-12-25.
+        public static let clientBundleID = "com.mirazbakis.Odysseus"
+        public static let clientAppName  = "Odysseus"
     }
 
     // https://idmsa.apple.com/appleauth/auth/devices

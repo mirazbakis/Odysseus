@@ -84,6 +84,22 @@ extension ServerInstaller {
 }
 
 extension ServerInstaller {
+	/// When the local server's certificate runs out, or nil without one.
+	static var certificateExpiration: Date? {
+		guard
+			let crt = getUrl("server", ext: "crt"),
+			getUrl("server", ext: "pem") != nil,
+			let certificate = try? NIOSSLCertificate.fromPEMFile(crt.path).first
+		else {
+			return nil
+		}
+		return Date(timeIntervalSince1970: TimeInterval(certificate.notValidAfter))
+	}
+	
+	static var hasValidCertificate: Bool {
+		(certificateExpiration ?? .distantPast) > Date()
+	}
+	
 	static func getUrl(_ name: String, ext: String) -> URL? {
 		let fileManager = FileManager.default
 		

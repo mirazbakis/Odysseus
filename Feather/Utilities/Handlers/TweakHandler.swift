@@ -7,7 +7,8 @@
 //
 
 import Foundation
-import ZsignSwift
+import Zsign
+import Zip
 import OSLog
 
 class TweakHandler {
@@ -83,6 +84,8 @@ class TweakHandler {
 				try await _handleDylib(at: url)
 			case "deb":
 				try await _handleDeb(at: url, baseTmpDir: baseTmpDir)
+			case "zip":
+				try await _handleZip(at: url, baseTmpDir: baseTmpDir)
 			default:
 				Logger.misc.warning("Unsupported file type: \(url.lastPathComponent), skipping.")
 			}
@@ -91,15 +94,43 @@ class TweakHandler {
 		// check contents of data.tar's extracted from debs
 		if !_directoriesToCheck.isEmpty {
 			try await _handleDirectories(at: _directoriesToCheck)
-			if !_urlsToInject.isEmpty {
-				try await _handleExtractedDirectoryContents(at: _urlsToInject)
-			}
+		}
+		if !_urlsToInject.isEmpty {
+			try await _handleExtractedDirectoryContents(at: _urlsToInject)
 		}
 
 		// inject into all extensions if enabled
 		if _options.injectIntoExtensions && !_injectedDylibNames.isEmpty {
 			_injectIntoAllExtensions(dylibNames: _injectedDylibNames)
 		}
+	}
+	
+	/// A .zip holding frameworks, bundles, dylibs or debs.
+	private func _handleZip(at url: URL, baseTmpDir: URL) async throws {
+		let folder = baseTmpDir.appendingPathComponent(UUID().uuidString)
+		try _fileManager.createDirectoryIfNeeded(at: folder)
+		try Zip.unzipFile(url, destination: folder, overwrite: true, password: nil)
+		
+		var found: [URL] = []
+		let files = _fileManager.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+		while let file = files?.nextObject() as? URL {
+			if file.lastPathComponent == "__MACOSX" {
+				files?.skipDescendants()
+				continue
+			}
+			switch file.pathExtension.lowercased() {
+			case "framework", "bundle":
+				files?.skipDescendants()
+				found.append(file)
+			case "dylib":
+				found.append(file)
+			case "deb":
+				try await _handleDeb(at: file, baseTmpDir: baseTmpDir)
+			default:
+				continue
+			}
+		}
+		_urlsToInject.append(contentsOf: found)
 	}
 	
 	// finally, handle extracted contents

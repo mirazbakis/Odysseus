@@ -61,9 +61,13 @@ struct CertificatesAddView: View {
 			}
 			.sheet(isPresented: $_isImportingP12Presenting) {
 				FileImporterRepresentableView(
-					allowedContentTypes: [.p12],
+					allowedContentTypes: UTType.p12Files,
 					onDocumentsPicked: { urls in
 						guard let selectedFileURL = urls.first else { return }
+						guard ["p12", "pfx"].contains(selectedFileURL.pathExtension.lowercased()) else {
+							UIAlertController.showAlertWithOk(title: .localized("Unsupported File"), message: .localized("Choose a .p12 file."))
+							return
+						}
 						self._p12URL = selectedFileURL
 					}
 				)
@@ -71,9 +75,13 @@ struct CertificatesAddView: View {
 			}
 			.sheet(isPresented: $_isImportingMobileProvisionPresenting) {
 				FileImporterRepresentableView(
-					allowedContentTypes: [.mobileProvision],
+					allowedContentTypes: UTType.provisionFiles,
 					onDocumentsPicked: { urls in
 						guard let selectedFileURL = urls.first else { return }
+						guard ["mobileprovision"].contains(selectedFileURL.pathExtension.lowercased()) else {
+							UIAlertController.showAlertWithOk(title: .localized("Unsupported File"), message: .localized("Choose a .mobileprovision file."))
+							return
+						}
 						self._provisionURL = selectedFileURL
 					}
 				)

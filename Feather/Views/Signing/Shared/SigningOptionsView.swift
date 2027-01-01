@@ -161,6 +161,18 @@ struct SigningOptionsView: View {
 			Text(.localized("This will delete your imported application after signing, to save on using unneeded space."))
 		}
 		
+		Section {
+			_toggle(
+				.localized("Merge Entitlements"),
+				systemImage: "doc.plaintext",
+				isOn: $options.mergeEntitlements,
+				temporaryValue: temporaryOptions?.mergeEntitlements
+			)
+			.disabled(options.appEntitlementsFile != nil)
+		} footer: {
+			Text(.localized("Keeps the app's own keychain groups when signing. Apps with extensions are signed the normal way."))
+		}
+		
 		NBSection(.localized("Experiments")) {
 			_toggle(
 				.localized("Replace Substrate with ElleKit"),
@@ -175,6 +187,15 @@ struct SigningOptionsView: View {
 				isOn: $options.experiment_supportLiquidGlass,
 				temporaryValue: temporaryOptions?.experiment_supportLiquidGlass
 			)
+			.disabled(options.experiment_disableLiquidGlass)
+			
+			_toggle(
+				.localized("Disable Liquid Glass"),
+				systemImage: "18.circle",
+				isOn: $options.experiment_disableLiquidGlass,
+				temporaryValue: temporaryOptions?.experiment_disableLiquidGlass
+			)
+			.disabled(options.experiment_supportLiquidGlass)
 		} footer: {
 			Text(.localized("This option force converts apps to try to use the new liquid glass redesign iOS 26 introduced, this may not work for all applications due to differing frameworks."))
 		}

@@ -233,7 +233,9 @@ struct ODExpiryPill: View {
 	let expiration: Date?
 	var revoked: Bool = false
 
-	@AppStorage("Odysseus.expiryWarningDays") private var _warningDays: Int = 3
+	/// Apps that only last 7 days shouldn't show the warning from the start.
+	var maxWarningDays = Int.max
+	@AppStorage("Odysseus.expiryWarningDays") private var _warningDays: Int = 30
 
 	var body: some View {
 		if revoked {
@@ -241,7 +243,7 @@ struct ODExpiryPill: View {
 		} else if let expiration {
 			let info = expiration.expirationInfo()
 			let left = expiration.timeIntervalSinceNow
-			let isWarning = left < Double(_warningDays) * 86_400
+			let isWarning = left < Double(min(_warningDays, maxWarningDays)) * 86_400
 			ODPill(
 				text: left <= 0 ? .localized("Expired") : info.formatted,
 				color: isWarning ? ODTheme.revoked : ODTheme.valid,

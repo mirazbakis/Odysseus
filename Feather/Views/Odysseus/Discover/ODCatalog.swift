@@ -49,24 +49,40 @@ struct ODCatalogSource: Identifiable {
 	let apps: [ODCatalogApp]
 }
 
-struct ODCatalog {
+struct ODCatalog: @unchecked Sendable {
+	/// What a build needs to know about a source, so it can run in the background.
+	struct Input: @unchecked Sendable {
+		let id: String
+		let name: String?
+		let iconURL: URL?
+		let repository: ASRepository
+	}
+
 	var apps: [ODCatalogApp] = []
 	var sources: [ODCatalogSource] = []
+
+	// The Discover rows are worked out once per build: with tens of thousands
+	// of apps, sorting them while drawing makes scrolling stutter.
+	private(set) var featured: [ODCatalogApp] = []
+	private(set) var newAndUpdated: [ODCatalogApp] = []
+	private(set) var recentlyAdded: [ODCatalogApp] = []
+	private(set) var categories: [ODCategory] = []
 
 	var isEmpty: Bool { apps.isEmpty }
 
 	// MARK: Build
 	static func build(
-		from loaded: [(source: AltSource, repository: ASRepository)],
+		from loaded: [Input],
 		combineDuplicates: Bool,
 		hiddenSourceIDs: Set<String>
 	) -> ODCatalog {
-		let visible = loaded.filter { !hiddenSourceIDs.contains($0.source.identifier ?? "") }
+		let visible = loaded.filter { !hiddenSourceIDs.contains($0.id) }
 		var groups: [String: [ODCatalogOffer]] = [:]
 		var order: [String] = []
 
-		for (source, repository) in visible {
-			let sourceID = source.identifier ?? source.sourceURL?.absoluteString ?? UUID().uuidString
+		for source in visible {
+			let repository = source.repository
+			let sourceID = source.id
 			let sourceName = repository.name ?? source.name ?? .localized("Source")
 			for app in repository.apps where app.currentDownloadUrl != nil {
 				let offer = ODCatalogOffer(sourceID: sourceID, sourceName: sourceName, repository: repository, app: app)
@@ -92,8 +108,9 @@ struct ODCatalog {
 		}
 
 		let byKey = Dictionary(uniqueKeysWithValues: apps.map { ($0.id, $0) })
-		let sources: [ODCatalogSource] = visible.map { source, repository in
-			let sourceID = source.identifier ?? source.sourceURL?.absoluteString ?? ""
+		let sources: [ODCatalogSource] = visible.map { source in
+			let repository = source.repository
+			let sourceID = source.id
 			let sourceApps: [ODCatalogApp] = repository.apps.compactMap { app in
 				guard app.currentDownloadUrl != nil else { return nil }
 				let key: String
@@ -114,7 +131,12 @@ struct ODCatalog {
 		}
 		.filter { !$0.apps.isEmpty }
 
-		return ODCatalog(apps: apps, sources: sources)
+		var catalog = ODCatalog(apps: apps, sources: sources)
+		catalog.featured = catalog._featured()
+		catalog.newAndUpdated = catalog._newAndUpdated()
+		catalog.recentlyAdded = catalog._recentlyAdded()
+		catalog.categories = catalog._categories()
+		return catalog
 	}
 
 	private static func _unique(_ apps: [ODCatalogApp]) -> [ODCatalogApp] {
@@ -125,7 +147,7 @@ struct ODCatalog {
 	// MARK: Rows
 	/// Apps flagged as featured by their source, then fall back to
 	/// the newest app from each source.
-	var featured: [ODCatalogApp] {
+	private func _featured() -> [ODCatalogApp] {
 		var result: [ODCatalogApp] = []
 		var seen = Set<String>()
 		for source in sources {
@@ -144,7 +166,7 @@ struct ODCatalog {
 		return Array(result.prefix(10))
 	}
 
-	var newAndUpdated: [ODCatalogApp] {
+	private func _newAndUpdated() -> [ODCatalogApp] {
 		apps
 			.filter { $0.updatedDate != nil }
 			.sorted { ($0.updatedDate ?? .distantPast) > ($1.updatedDate ?? .distantPast) }
@@ -152,14 +174,14 @@ struct ODCatalog {
 			.map { $0 }
 	}
 
-	var recentlyAdded: [ODCatalogApp] {
+	private func _recentlyAdded() -> [ODCatalogApp] {
 		let recent = apps
 			.filter { $0.firstSeen > Date().addingTimeInterval(-14 * 86_400) }
 			.sorted { $0.firstSeen > $1.firstSeen }
 		return Array(recent.prefix(20))
 	}
 
-	var categories: [ODCategory] {
+	private func _categories() -> [ODCategory] {
 		let present = Set(apps.compactMap(\.category))
 		var result = ODCategory.known.filter { present.contains($0.id) }
 		for other in present.subtracting(ODCategory.known.map(\.id)).sorted() {
@@ -214,6 +236,15 @@ struct ODCategory: Identifiable, Hashable {
 enum ODFirstSeen {
 	private static let _key = "Odysseus.firstSeen"
 	private static let _createdKey = "Odysseus.firstSeenCreated"
+	private static let _file = URL.applicationSupportDirectory.appendingPathComponent("ODFirstSeen.json")
+
+	/// Kept in a file: with big sources it's too much for the settings.
+	private static func _load() -> [String: Double] {
+		if let data = try? Data(contentsOf: _file), let stored = try? JSONDecoder().decode([String: Double].self, from: data) {
+			return stored
+		}
+		return (UserDefaults.standard.dictionary(forKey: _key) as? [String: Double]) ?? [:]
+	}
 
 	static func update(with keys: [String]) -> [String: Date] {
 		let defaults = UserDefaults.standard
@@ -222,18 +253,20 @@ enum ODFirstSeen {
 		}
 		// Everything loaded in the first 10 minutes counts as "already there".
 		let isFirstRun = Date().timeIntervalSince1970 - defaults.double(forKey: _createdKey) < 600
-		var stored = (defaults.dictionary(forKey: _key) as? [String: Double]) ?? [:]
+		var stored = _load()
 		let now = Date().timeIntervalSince1970
 		var changed = false
 
 		for key in keys where stored[key] == nil {
-			// On the very first load nothing is "recently added".
 			stored[key] = isFirstRun ? 0 : now
 			changed = true
 		}
 
-		if changed || isFirstRun {
-			defaults.set(stored, forKey: _key)
+		if changed, let data = try? JSONEncoder().encode(stored) {
+			try? FileManager.default.createDirectory(at: URL.applicationSupportDirectory, withIntermediateDirectories: true)
+			if (try? data.write(to: _file, options: .atomic)) != nil, defaults.object(forKey: _key) != nil {
+				defaults.removeObject(forKey: _key)
+			}
 		}
 		return stored.mapValues { Date(timeIntervalSince1970: $0) }
 	}

@@ -61,7 +61,13 @@ final class ODSignPipeline: ObservableObject {
 	/// Download id (app unique id) → what the Get button should show.
 	@Published private(set) var phases: [String: GetPhase] = [:]
 
+	/// Apps done and apps in all, while several are being signed.
+	@Published private(set) var bulkProgress: (done: Int, total: Int)?
+
 	private var _pendingGets: Set<String> = []
+	/// Download id → UUID of the signed app the download updates.
+	private var _pendingUpdates: [String: String] = [:]
+	private var _lastSigning: Task<Void, Never>?
 	private var _observer: NSObjectProtocol?
 
 	private init() {
@@ -74,8 +80,13 @@ final class ODSignPipeline: ObservableObject {
 			if notification.userInfo?["remote"] as? Bool == true {
 				ODDownloadOrigin.markDownloaded(uuid)
 			}
-			guard let downloadID = notification.userInfo?["downloadID"] as? String else { return }
+			let url = notification.userInfo?["url"] as? URL
+			let downloadID = notification.userInfo?["downloadID"] as? String
 			Task { @MainActor in
+				if let url, let origin = ODUpdates.origin(of: url) {
+					ODAppRecords.shared[uuid] = origin
+				}
+				guard let downloadID else { return }
 				ODSignPipeline.shared._didImport(uuid: uuid, downloadID: downloadID)
 			}
 		}
@@ -115,13 +126,43 @@ final class ODSignPipeline: ObservableObject {
 	}
 
 	// MARK: Sign
-	/// Signs `app` and returns the new Signed app's UUID.
+	/// Signs `app` and returns the new Signed app's UUID. Apps are signed one
+	/// at a time, however many are asked for.
 	@discardableResult
 	func sign(
 		_ app: AppInfoPresentable,
-		options inputOptions: Options,
+		options: Options,
 		icon: UIImage? = nil,
-		identity: ODSigningIdentity
+		identity: ODSigningIdentity,
+		keepsIdentifier: Bool = false,
+		checksRevocation: Bool = true,
+		recordedOptions: Options? = nil
+	) async throws -> String {
+		let previous = _lastSigning
+		let task = Task { @MainActor in
+			await previous?.value
+			return try await _sign(
+				app,
+				options: options,
+				icon: icon,
+				identity: identity,
+				keepsIdentifier: keepsIdentifier,
+				checksRevocation: checksRevocation,
+				recordedOptions: recordedOptions
+			)
+		}
+		_lastSigning = Task { _ = await task.result }
+		return try await task.value
+	}
+
+	private func _sign(
+		_ app: AppInfoPresentable,
+		options inputOptions: Options,
+		icon: UIImage?,
+		identity: ODSigningIdentity,
+		keepsIdentifier: Bool,
+		checksRevocation: Bool,
+		recordedOptions: Options?
 	) async throws -> String {
 		var options = inputOptions
 		var certificate: CertificatePair?
@@ -133,7 +174,7 @@ final class ODSignPipeline: ObservableObject {
 		}
 
 		// Bundle ID prefix / suffix from Settings.
-		if let base = options.appIdentifier ?? app.identifier {
+		if !keepsIdentifier, let base = options.appIdentifier ?? app.identifier {
 			let adjusted = ODPrefs.adjustedBundleID(base)
 			if adjusted != base || options.appIdentifier != nil {
 				options.appIdentifier = adjusted
@@ -145,7 +186,7 @@ final class ODSignPipeline: ObservableObject {
 			guard options.signingOption != .default || cert != nil else {
 				throw ODSignError.noCertificate
 			}
-			if let cert {
+			if let cert, checksRevocation {
 				try await _revocationGate(
 					result: await _freshResult(for: cert),
 					name: cert.nickname ?? Storage.shared.getProvisionFileDecoded(for: cert)?.Name ?? .localized("This certificate")
@@ -160,10 +201,13 @@ final class ODSignPipeline: ObservableObject {
 				bundleIdentifier: base,
 				appName: options.appName ?? app.name ?? "App"
 			)
-			if let status = ODCertificateStatusStore.shared.results[ODCertificateStatusStore.appleIDKey] {
+			if checksRevocation, let status = ODCertificateStatusStore.shared.results[ODCertificateStatusStore.appleIDKey] {
 				try await _revocationGate(result: status, name: .localized("Your Apple ID certificate"))
 			}
 			options.appIdentifier = material.bundleIdentifier
+			// The profile is made for this app alone and isn't on the device yet,
+			// so the app can't be installed without it.
+			options.removeProvisioning = false
 			if UserDefaults.standard.bool(forKey: ODPrefs.appleIDRemoveExtensions) {
 				// Each extension would need its own App ID and profile.
 				for folder in ["PlugIns", "Extensions"] where !options.removeFiles.contains(folder) {
@@ -208,6 +252,16 @@ final class ODSignPipeline: ObservableObject {
 			ODExpiryReminderScheduler.reschedule()
 		}
 
+		var record = ODAppRecords.shared[app.uuid] ?? ODAppRecord()
+		record.usesAppleID = appleIDMaterial != nil
+		record.hasExtras = record.hasExtras || icon != nil
+			|| !options.injectionFiles.isEmpty || options.appEntitlementsFile != nil
+		var recorded = recordedOptions ?? options
+		recorded.injectionFiles = []
+		recorded.appEntitlementsFile = nil
+		record.options = recorded
+		ODAppRecords.shared[signedUUID] = record
+
 		if options.post_deleteAppAfterSigned, !app.isSigned {
 			Storage.shared.deleteApp(for: app)
 		}
@@ -246,6 +300,143 @@ final class ODSignPipeline: ObservableObject {
 		}
 	}
 
+	// MARK: Several apps
+	/// Signs apps one after another, then installs them in the same order.
+	/// Apps that fail are skipped and listed at the end.
+	func signAndInstallAll(_ uuids: [String]) async {
+		await _forEach(uuids) { app, isFirst in
+			let identity = self.defaultIdentity
+			var certificate: CertificatePair?
+			if case .certificate(let cert) = identity { certificate = cert }
+			return try await self.sign(
+				app,
+				options: self.defaultOptions(for: app, certificate: certificate),
+				identity: identity,
+				checksRevocation: isFirst
+			)
+		}
+	}
+
+	/// Signs Apple ID apps again, for another 7 days.
+	func refresh(_ uuids: [String]) async {
+		await _forEach(uuids) { app, isFirst in
+			// The signed copy already has its changes, so none are made twice.
+			let recorded = ODAppRecords.shared[app.uuid]?.options
+			var options = Options.defaultOptions
+			options.appIdentifier = app.identifier
+			options.mergeEntitlements = recorded?.mergeEntitlements ?? false
+
+			let uuid = try await self.sign(
+				app,
+				options: options,
+				identity: .appleID,
+				keepsIdentifier: true,
+				checksRevocation: isFirst,
+				recordedOptions: recorded
+			)
+			Storage.shared.deleteApp(for: app)
+			return uuid
+		}
+	}
+
+	private func _forEach(
+		_ uuids: [String],
+		sign: (AppInfoPresentable, _ isFirst: Bool) async throws -> String
+	) async {
+		guard bulkProgress == nil, !uuids.isEmpty else { return }
+		bulkProgress = (0, uuids.count)
+		defer { bulkProgress = nil }
+
+		var signed: [String] = []
+		var failures: [String] = []
+		for (index, uuid) in uuids.enumerated() {
+			bulkProgress = (index, uuids.count)
+			guard let app = Storage.shared.app(uuid: uuid) else { continue }
+			let name = app.name ?? .localized("Unknown")
+			do {
+				signed.append(try await sign(app, index == 0))
+			} catch ODSignError.cancelled {
+				break
+			} catch {
+				failures.append("\(name): \(error.localizedDescription)")
+			}
+		}
+
+		if failures.isEmpty {
+			if !signed.isEmpty { ODTheme.success() }
+			signed.forEach { install(signedUUID: $0) }
+		} else {
+			ODTheme.failure()
+			UIAlertController.showAlertWithOk(
+				title: .localized("Some apps couldn't be signed"),
+				message: failures.joined(separator: "\n\n"),
+				action: { signed.forEach { self.install(signedUUID: $0) } }
+			)
+		}
+	}
+
+	// MARK: Updates
+	func update(_ updates: [ODAppUpdate]) {
+		let changed = updates.filter(\.hasExtras).map(\.name)
+		guard !changed.isEmpty else {
+			updates.forEach(_startUpdate)
+			return
+		}
+		UIAlertController.showAlertWithCancel(
+			title: .localized("Update without your changes?"),
+			message: .localized("You signed these apps with tweaks, a custom icon or an entitlements file. The update won't have them:") + "\n\n" + changed.joined(separator: "\n"),
+			actions: [
+				UIAlertAction(title: .localized("Update"), style: .default) { _ in
+					updates.forEach(self._startUpdate)
+				}
+			]
+		)
+	}
+
+	private func _startUpdate(_ update: ODAppUpdate) {
+		guard let url = update.app.currentDownloadUrl else { return }
+		let id = update.app.currentUniqueId
+		guard !_pendingGets.contains(id) else { return }
+		_pendingGets.insert(id)
+		_pendingUpdates[id] = update.id
+		phases[id] = .downloading
+		_ = DownloadManager.shared.startDownload(from: url, id: id)
+	}
+
+	/// Signs the new version the way the old one was, with the same bundle ID,
+	/// so iOS installs it over the old one and its data stays.
+	private func _finishUpdate(_ imported: Imported, replacing oldUUID: String) async -> Bool {
+		guard let old = Storage.shared.app(uuid: oldUUID) else {
+			return await signAndInstall(imported)
+		}
+		let record = ODAppRecords.shared[oldUUID]
+		let usesAppleID = record?.usesAppleID ?? (ODAppleIDSignedApps.shared.info(for: oldUUID) != nil)
+		let identity: ODSigningIdentity = usesAppleID
+			? .appleID
+			: .certificate(Storage.shared.getCertificate(from: old) ?? defaultCertificate)
+
+		var options = record?.options ?? OptionsManager.shared.options
+		options.appIdentifier = old.identifier
+		options.appVersion = nil
+
+		do {
+			let uuid = try await sign(imported, options: options, identity: identity, keepsIdentifier: true)
+			Storage.shared.deleteApp(for: old)
+			ODTheme.success()
+			install(signedUUID: uuid)
+			return true
+		} catch ODSignError.cancelled {
+			return false
+		} catch {
+			ODTheme.failure()
+			UIAlertController.showAlertWithOk(
+				title: .localized("Couldn't sign app"),
+				message: error.localizedDescription
+			)
+			return false
+		}
+	}
+
 	// MARK: Get (download → sign → install)
 	func get(_ app: ASRepository.App) {
 		guard let url = app.currentDownloadUrl else { return }
@@ -268,6 +459,7 @@ final class ODSignPipeline: ObservableObject {
 
 	func cancelGet(_ id: String) {
 		_pendingGets.remove(id)
+		_pendingUpdates[id] = nil
 		phases[id] = nil
 		if let download = DownloadManager.shared.getDownload(by: id) {
 			DownloadManager.shared.cancelDownload(download)
@@ -288,6 +480,7 @@ final class ODSignPipeline: ObservableObject {
 				try? await Task.sleep(nanoseconds: 3_000_000_000)
 				if self.phases[id] == .downloading, DownloadManager.shared.getDownload(by: id) == nil {
 					self._pendingGets.remove(id)
+					self._pendingUpdates[id] = nil
 					self.phases[id] = .failed(.localized("Download failed"))
 				}
 			}
@@ -296,6 +489,7 @@ final class ODSignPipeline: ObservableObject {
 
 	private func _didImport(uuid: String, downloadID: String) {
 		guard _pendingGets.remove(downloadID) != nil else { return }
+		let updated = _pendingUpdates.removeValue(forKey: downloadID)
 
 		let request: NSFetchRequest<Imported> = Imported.fetchRequest()
 		request.predicate = NSPredicate(format: "uuid == %@", uuid)
@@ -308,7 +502,12 @@ final class ODSignPipeline: ObservableObject {
 
 		phases[downloadID] = .signing
 		Task { @MainActor in
-			let ok = await signAndInstall(imported)
+			let ok: Bool
+			if let updated {
+				ok = await _finishUpdate(imported, replacing: updated)
+			} else {
+				ok = await signAndInstall(imported)
+			}
 			phases[downloadID] = ok ? nil : .failed(.localized("Signing failed"))
 		}
 	}

@@ -23,11 +23,9 @@ struct ODRootView: View {
 	@State private var _installApp: AnyApp?
 	@StateObject private var _downloadManager = DownloadManager.shared
 
-	@FetchRequest(
-		entity: Signed.entity(),
-		sortDescriptors: [NSSortDescriptor(keyPath: \Signed.date, ascending: false)],
-		animation: .snappy
-	) private var _signed: FetchedResults<Signed>
+	/// Signed apps waiting for their install sheet.
+	@State private var _installQueue: [String] = []
+	@StateObject private var _updates = ODUpdates.shared
 
 	var body: some View {
 		_tabs
@@ -35,33 +33,27 @@ struct ODRootView: View {
 				ODDownloadPill(downloadManager: _downloadManager)
 					.padding(.bottom, UIDevice.current.userInterfaceIdiom == .pad ? 24 : 70)
 			}
-			.sheet(item: $_installApp) { app in
-				ODInstallSheet(app: app.base, isSharing: app.archive)
+			.sheet(item: $_installApp, onDismiss: _presentNextInstall) { app in
+				ODInstallSheet(app: app.base, remaining: _installQueue.count) { _installQueue = [] }
 					.presentationDetents([.height(320)])
 					.presentationDragIndicator(.visible)
 			}
 			.onReceive(NotificationCenter.default.publisher(for: .odysseusPresentInstall)) { notification in
 				// Give Core Data a moment to see the new Signed record.
-				let uuid = notification.object as? String
+				guard let uuid = notification.object as? String else { return }
 				Task { @MainActor in
 					try? await Task.sleep(nanoseconds: 600_000_000)
-					_presentInstall(uuid: uuid)
+					_installQueue.append(uuid)
+					if _installApp == nil { _presentNextInstall() }
 				}
 			}
 	}
 
-	private func _presentInstall(uuid: String?) {
-		if let uuid, let app = _signed.first(where: { $0.uuid == uuid }) {
-			_installApp = AnyApp(base: app)
-		} else if let uuid {
-			let request: NSFetchRequest<Signed> = Signed.fetchRequest()
-			request.predicate = NSPredicate(format: "uuid == %@", uuid)
-			request.fetchLimit = 1
-			if let app = try? Storage.shared.context.fetch(request).first {
+	private func _presentNextInstall() {
+		while _installApp == nil, !_installQueue.isEmpty {
+			if let app = Storage.shared.app(uuid: _installQueue.removeFirst()) {
 				_installApp = AnyApp(base: app)
 			}
-		} else if let latest = _signed.first {
-			_installApp = AnyApp(base: latest)
 		}
 	}
 
@@ -79,6 +71,7 @@ struct ODRootView: View {
 				Tab(String.localized("Library"), systemImage: "square.stack.3d.up.fill", value: ODTab.library) {
 					ODLibraryView()
 				}
+				.badge(_updates.updates.count)
 				Tab(String.localized("Settings"), systemImage: "gearshape.fill", value: ODTab.settings) {
 					ODSettingsView()
 				}
@@ -99,6 +92,7 @@ struct ODRootView: View {
 					.tag(ODTab.sources)
 				ODLibraryView()
 					.tabItem { Label(.localized("Library"), systemImage: "square.stack.3d.up.fill") }
+					.badge(_updates.updates.count)
 					.tag(ODTab.library)
 				ODSettingsView()
 					.tabItem { Label(.localized("Settings"), systemImage: "gearshape.fill") }
@@ -124,6 +118,13 @@ struct ODDownloadPill: View {
 	@ObservedObject var downloadManager: DownloadManager
 	@ObservedObject private var _pipeline = ODSignPipeline.shared
 
+	private var _signingText: String {
+		if let progress = _pipeline.bulkProgress {
+			return .localized("Signing %lld of %lld…", arguments: progress.done + 1, progress.total)
+		}
+		return _signingCount == 1 ? .localized("Signing…") : .localized("Signing %lld apps…", arguments: _signingCount)
+	}
+
 	private var _signingCount: Int {
 		_pipeline.phases.values.filter { $0 == .signing }.count
 	}
@@ -133,11 +134,11 @@ struct ODDownloadPill: View {
 			if let download = downloadManager.downloads.first {
 				ODDownloadPillContent(download: download, extraCount: downloadManager.downloads.count - 1)
 					.transition(.move(edge: .bottom).combined(with: .opacity))
-			} else if _signingCount > 0 {
+			} else if _signingCount > 0 || _pipeline.bulkProgress != nil {
 				HStack(spacing: 10) {
 					ProgressView()
 						.tint(Color.accentColor)
-					Text(verbatim: _signingCount == 1 ? String.localized("Signing…") : String.localized("Signing %lld apps…", arguments: _signingCount))
+					Text(verbatim: _signingText)
 						.font(.system(.footnote, design: .rounded).weight(.semibold))
 				}
 				.padding(.horizontal, 16)

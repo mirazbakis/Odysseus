@@ -2,8 +2,7 @@
 //  DefaultSourceInstaller.swift
 //  Odysseus
 //
-//  Reads Resources/DefaultSources.json. The bundled list is added once
-//  (first launch); the optional `remoteList` is fetched on every launch
+//  Reads Resources/DefaultSources.json. Each bundled source is added once; the optional `remoteList` is fetched on every launch
 //  and any sources that aren't in the library yet are added.
 //
 //  Placeholders ("ADD_HERESOURCE", "ADD_HERE_REMOTE_LIST_URL") and
@@ -16,6 +15,14 @@ import OSLog
 
 enum DefaultSourceInstaller {
 	private static let _didInstallKey = "Odysseus.didInstallDefaultSources"
+	/// Every bundled source added so far, so one you removed doesn't come back.
+	private static let _installedKey = "Odysseus.installedDefaultSources"
+	/// The sources that came with versions that didn't keep that list.
+	private static let _firstSources = [
+		"https://fastsign.dev/repo.json",
+		"https://repository.apptesters.org",
+		"https://ipa.cypwn.xyz/cypwn.json"
+	]
 
 	// MARK: Bundled config
 	struct Config: Decodable {
@@ -57,11 +64,14 @@ enum DefaultSourceInstaller {
 	@discardableResult
 	@MainActor
 	static func installIfNeeded() -> Int {
-		guard UserDefaults.standard.bool(forKey: _didInstallKey) == false else {
-			return 0
-		}
+		let defaults = UserDefaults.standard
+		let installed = Set(defaults.stringArray(forKey: _installedKey)
+			?? (defaults.bool(forKey: _didInstallKey) ? _firstSources : []))
+		let new = bundledSourceURLs.filter { !installed.contains($0.absoluteString) }
+		guard !new.isEmpty else { return 0 }
 
-		let insertedCount = _install(bundledSourceURLs)
+		let insertedCount = _install(new)
+		defaults.set(Array(installed) + new.map(\.absoluteString), forKey: _installedKey)
 		UserDefaults.standard.set(true, forKey: _didInstallKey)
 		Logger.misc.info("Installed \(insertedCount) default sources")
 		return insertedCount

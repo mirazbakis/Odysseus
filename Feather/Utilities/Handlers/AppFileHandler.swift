@@ -131,6 +131,9 @@ final class AppFileHandler: NSObject, @unchecked Sendable {
 		if let downloadID = _download?.id {
 			userInfo["downloadID"] = downloadID
 		}
+		if let url = _download?.url {
+			userInfo["url"] = url
+		}
 		let info = userInfo
 		await MainActor.run {
 			NotificationCenter.default.post(

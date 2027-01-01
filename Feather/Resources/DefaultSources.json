@@ -1,11 +1,23 @@
 {
-  "_comment": "Odysseus default sources. Add your own, if you wish.",
+  "_comment": "Odysseus default sources. New ones are added once, also for people who already have the app.",
   "remoteList": "ADD_HERE_REMOTE_LIST_URL",
   "sources": [
+    "https://raw.githubusercontent.com/mirazbakis/AltLoad/main/source.json",
     "https://fastsign.dev/repo.json",
     "https://repository.apptesters.org",
     "https://ipa.cypwn.xyz/cypwn.json",
-    "ADD_HERESOURCE"
+    "https://community-apps.sidestore.io/sidecommunity.json",
+    "https://github.com/LiveContainer/LiveContainer/releases/download/1.0/apps.json",
+    "https://raw.githubusercontent.com/Aidoku/Aidoku/altstore/apps.json",
+    "https://github.com/chachillie/Flycast-iOS/raw/main/flycast-ios.json",
+    "https://xitrix.github.io/iTorrent/AltStore.json",
+    "https://altstore.oatmealdome.me/",
+    "https://pokemmo.com/altstore",
+    "https://provenance-emu.com/apps.json",
+    "https://alt.getutm.app",
+    "https://stikdebug.xyz/index.json",
+    "https://apps.manicemu.site/altstore",
+    "https://mikevillarroel.github.io/mikebuilds-source/originals.json"
   ],
   "featured": []
 }

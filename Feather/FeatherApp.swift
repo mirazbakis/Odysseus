@@ -146,7 +146,15 @@ struct FeatherApp: App {
 				let fullPath = url.validatedScheme(after: "/install/"),
 				let downloadURL = URL(string: fullPath)
 			{
-				_ = DownloadManager.shared.startDownload(from: downloadURL)
+				UIAlertController.showAlertWithCancel(
+					title: .localized("Download App"),
+					message: .localized("A link wants to download this file:") + "\n\n\(downloadURL.absoluteString)",
+					actions: [
+						UIAlertAction(title: .localized("Download"), style: .default) { _ in
+							_ = DownloadManager.shared.startDownload(from: downloadURL)
+						}
+					]
+				)
 			}
 		} else {
 			if url.pathExtension == "ipa" || url.pathExtension == "tipa" {

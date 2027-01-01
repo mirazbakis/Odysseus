@@ -170,6 +170,11 @@ extension DownloadManager: URLSessionDownloadDelegate {
 	
 	func handlePachageFile(url: URL, dl: Download) throws {
 		FR.handlePackageFile(url, download: dl) { err in
+			let folder = url.deletingLastPathComponent()
+			if folder.deletingLastPathComponent().lastPathComponent == "FeatherDownloads" {
+				try? FileManager.default.removeItem(at: folder)
+			}
+			
 			if err != nil {
 				let generator = UINotificationFeedbackGenerator()
 				generator.notificationOccurred(.error)
@@ -200,7 +205,10 @@ extension DownloadManager: URLSessionDownloadDelegate {
 		guard let download = getDownloadTask(by: downloadTask) else { return }
 		
 		let tempDirectory = FileManager.default.temporaryDirectory
-		let customTempDir = tempDirectory.appendingPathComponent("FeatherDownloads", isDirectory: true)
+		// A folder of its own, since two apps can have the same file name.
+		let customTempDir = tempDirectory
+			.appendingPathComponent("FeatherDownloads", isDirectory: true)
+			.appendingPathComponent(UUID().uuidString, isDirectory: true)
 		
 		do {
 			try FileManager.default.createDirectoryIfNeeded(at: customTempDir)

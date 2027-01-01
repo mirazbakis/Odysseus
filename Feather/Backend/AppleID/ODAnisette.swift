@@ -10,7 +10,9 @@
 //
 
 import Foundation
+import CryptoKit
 import SideSign
+import AnisetteKit
 
 struct ODAnisetteServer: Codable, Hashable, Identifiable {
 	let name: String
@@ -127,6 +129,24 @@ final class ODAnisetteServers: ObservableObject {
 		return uuid
 	}
 
+	/// Apple answers 503 to every sign-in from a Mac described as "macOS", so it has to be "Mac OS X".
+	nonisolated static let macDescription = "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+
+	/// Every identity has a serial number of its own, always the same one.
+	/// Apple refuses most identities made without one (-29004).
+	nonisolated static func serialNumber(for identifier: UUID) -> String {
+		let letters = Array("0123456789CDFGHJKLMNPQRTVWXY")
+		let digest = SHA256.hash(data: Data("serial number".utf8) + Data(identifier.uuidString.utf8))
+		return String(digest.prefix(10).map { letters[Int($0) % letters.count] })
+	}
+
+	/// Throws one server's identity away, so the next try makes a new one.
+	nonisolated static func forgetIdentity(for server: URL) {
+		UserDefaults.standard.removeObject(forKey: "Odysseus.anisette.id.\(server.host ?? server.absoluteString)")
+		ODKeychain.set(nil, for: blobKey(for: server))
+		AnisetteDataManager.shared.clearCache()
+	}
+
 	nonisolated static func blobKey(for server: URL) -> String {
 		"appleid.anisetteBlob.\(server.host ?? server.absoluteString)"
 	}
@@ -134,11 +154,15 @@ final class ODAnisetteServers: ObservableObject {
 	/// Fresh anisette data from one server, keeping its provisioning.
 	nonisolated static func fetch(from server: URL) async throws -> AnisetteData {
 		let blobKey = blobKey(for: server)
+		let identifier = identifier(for: server)
+		var headers = AnisetteRequestHeaders()
+		headers.serialNumber = serialNumber(for: identifier)
+		headers.clientInfo = macDescription
 		let (data, newBlob) = try await AnisetteDataManager.shared.fetchAnisetteData(
 			mode: .remote(server: server),
-			identifier: identifier(for: server),
+			identifier: identifier,
 			existingAdiBlob: ODKeychain.data(for: blobKey),
-			headers: nil,
+			headers: headers,
 			onError: nil
 		)
 		if let newBlob {
@@ -169,15 +193,20 @@ final class ODAnisetteServers: ObservableObject {
 // MARK: - Failure classes
 /// What a failed sign-in means, by Apple's error code (as AltLoad does it).
 enum ODSignInFailure: Equatable {
-	/// -22406 / -20101 / -20970: a wrong password, or Apple refusing the anisette data.
+	/// -22406 / -20101: a wrong password, or Apple refusing the anisette data.
 	case passwordOrAnisette
+	/// -20970: Apple doesn't know this address. The password wasn't checked.
+	case unknownAppleID
+	/// -29004: Apple refuses this identity. It never recovers, a new one is needed.
+	case identityRefused
 	case locked
 	case rateLimited
 	/// The anisette server or Apple refusing its data; another server may work.
 	case anisette
 	case other
 
-	static let maxServersPerTry = 2
+	static let maxServersPerTry = 3
+	static let identitiesPerServer = 3
 	static let rejectionsBeforePause = 2
 	static let pauseSeconds: TimeInterval = 15 * 60
 
@@ -204,7 +233,9 @@ enum ODSignInFailure: Equatable {
 		}
 		if let code {
 			switch code {
-			case -22406, -20101, -20970: return .passwordOrAnisette
+			case -22406, -20101: return .passwordOrAnisette
+			case -20970: return .unknownAppleID
+			case -29004: return .identityRefused
 			case -20209: return .locked
 			case -45061, -45054, -80045, -22410, -22411: return .anisette
 			default:

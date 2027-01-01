@@ -6,7 +6,7 @@
 //
 
 import Foundation
-import Zsign
+import ZsignC
 import UIKit
 import OSLog
 
@@ -110,6 +110,10 @@ final class SigningHandler: NSObject {
 		// iOS "26" (19) needs special treatment
 		try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
 		
+		if _options.mergeEntitlements, _options.appEntitlementsFile == nil, _options.signingOption == .default {
+			try _mergeEntitlements(for: movedAppPath)
+		}
+		
 		let handler = ZsignHandler(appUrl: movedAppPath, options: _options, cert: appCertificate, identityOverride: signingOverride)
 		try await handler.disinject()
 		
@@ -126,12 +130,12 @@ final class SigningHandler: NSObject {
 			throw SigningFileHandlerError.missingCertifcate
 		}
 		
-		try await self.move()
-		try await self.addToDatabase()
-		
 		if let error = handler.hadError {
 			throw error
 		}
+		
+		try await self.move()
+		try await self.addToDatabase()
 	}
 	
 	func move() async throws {
@@ -193,6 +197,12 @@ extension SigningHandler {
 		if options.gameMode { infoDictionary.setObject(true, forKey: "GCSupportsGameMode" as NSCopying)}
 		if options.ipadFullscreen { infoDictionary.setObject(true, forKey: "UIRequiresFullScreen" as NSCopying) }
 		if options.removeURLScheme { infoDictionary.removeObject(forKey: "CFBundleURLTypes") }
+		
+		if options.experiment_disableLiquidGlass {
+			infoDictionary.setObject(true, forKey: "UIDesignRequiresCompatibility" as NSCopying)
+		} else if options.experiment_supportLiquidGlass {
+			infoDictionary.removeObject(forKey: "UIDesignRequiresCompatibility")
+		}
 		
 		if options.appAppearance != .default {
 			infoDictionary.setObject(options.appAppearance.rawValue, forKey: "UIUserInterfaceStyle" as NSCopying)
@@ -343,6 +353,49 @@ extension SigningHandler {
 				infoDict.write(to: infoPlistURL, atomically: true)
 			}
 		}
+	}
+	
+	/// Writes entitlements from the signing profile, with the keychain groups the
+	/// app was built with. zsign gives one file to every executable, and an
+	/// extension can't share the app's identifier, so apps with extensions are
+	/// signed the normal way.
+	private func _mergeEntitlements(for app: URL) throws {
+		for folder in ["PlugIns", "Extensions", "Watch"] {
+			let contents = (try? _fileManager.contentsOfDirectory(atPath: app.appendingPathComponent(folder).path)) ?? []
+			guard contents.isEmpty else {
+				Logger.signing.info("Merge Entitlements skipped, the app has extensions")
+				return
+			}
+		}
+		
+		let provision = signingOverride.map { URL(fileURLWithPath: $0.provisionPath) }
+			?? appCertificate.flatMap { Storage.shared.getFile(.provision, from: $0) }
+		guard
+			let executable = Bundle(url: app)?.executableURL,
+			let data = LCGetMachOEntitlements(executable.path),
+			let original = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+			let identifier = _options.appIdentifier ?? _app.identifier,
+			var merged = CertificateReader(provision).decoded?.Entitlements?.mapValues({ $0.value }),
+			let prefix = (merged["application-identifier"] as? String)?.split(separator: ".").first
+		else {
+			return
+		}
+		
+		merged["application-identifier"] = "\(prefix).\(identifier)"
+		
+		if let groups = original["keychain-access-groups"] as? [String] {
+			let moved = groups.compactMap { group -> String? in
+				// Only TEAMID1234.something can be used, not Apple's own groups.
+				guard group.range(of: "^[A-Z0-9]{10}\\.", options: .regularExpression) != nil else { return nil }
+				return "\(prefix).\(group.dropFirst(11))"
+			}
+			let own = "\(prefix).\(identifier)"
+			merged["keychain-access-groups"] = moved.contains(own) ? moved : moved + [own]
+		}
+		
+		let url = _uniqueWorkDir.appendingPathComponent("merged.plist")
+		try PropertyListSerialization.data(fromPropertyList: merged, format: .xml, options: 0).write(to: url)
+		_options.appEntitlementsFile = url
 	}
 	
 	private func _removePresetFiles(for app: URL) async throws {

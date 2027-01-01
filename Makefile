@@ -18,10 +18,14 @@ deps:
 	rm -rf deps || true
 	mkdir -p deps
 
-	curl -fsSL "$(CERT_JSON_URL)" -o cert.json
-	jq -r '.cert' cert.json > deps/server.crt
-	jq -r '.key1, .key2' cert.json > deps/server.pem
-	jq -r '.info.domains.commonName' cert.json > deps/commonName.txt
+	# Only for Fully Local installs. Without it the app uses Semi Local.
+	@if curl -fsSL -m 30 "$(CERT_JSON_URL)" -o cert.json; then \
+		jq -r '.cert' cert.json > deps/server.crt; \
+		jq -r '.key1, .key2' cert.json > deps/server.pem; \
+		jq -r '.info.domains.commonName' cert.json > deps/commonName.txt; \
+	else \
+		echo "No local server certificate, continuing without it"; \
+	fi
 
 
 $(PLATFORMS): deps
@@ -46,7 +50,7 @@ $(PLATFORMS): deps
 	cp -R _build/Applications/*.app _build/Payload/$(NAME).app
 	chmod -R 0755 _build/Payload/$(NAME).app
 	codesign --force --sign - --timestamp=none _build/Payload/$(NAME).app
-	cp deps/* _build/Payload/$(NAME).app/ || true
+	cp deps/* _build/Payload/$(NAME).app/ 2>/dev/null || true
 
 	mkdir -p packages
 

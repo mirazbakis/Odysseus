@@ -19,7 +19,7 @@ struct ODSettingsView: View {
 	@AppStorage(ODPrefs.ocspActionOnRevoked) private var _revokedAction = ODPrefs.RevokedAction.warn.rawValue
 	@AppStorage(ODPrefs.ocspNotifyOnChange) private var _notifyOnChange = true
 	@AppStorage(ODPrefs.expiryReminders) private var _expiryReminders = true
-	@AppStorage(ODPrefs.expiryWarningDays) private var _warningDays = 3
+	@AppStorage(ODPrefs.expiryWarningDays) private var _warningDays = 30
 	@AppStorage(ODPrefs.installationMethod) private var _installMethod = 0
 	@AppStorage(ODPrefs.customPlistServer) private var _plistServer = ""
 	@AppStorage(ODPrefs.autoDeleteIPAs) private var _autoDelete = false
@@ -62,7 +62,7 @@ struct ODSettingsView: View {
 					Text(verbatim: "Odysseus")
 						.font(.system(.title2, design: .rounded).weight(.bold))
 						.foregroundStyle(.primary)
-					Text(verbatim: "An app by mbakis · \(Bundle.main.version)")
+					Text(verbatim: "by Miraz Bakis · \(Bundle.main.version)")
 						.font(.footnote)
 						.foregroundStyle(.secondary)
 				}
@@ -266,6 +266,11 @@ struct ODSettingsView: View {
 	// MARK: Storage
 	private var _storage: some View {
 		Section {
+			NavigationLink {
+				ODFilesView()
+			} label: {
+				Label(.localized("File Manager"), systemImage: "folder.badge.gearshape")
+			}
 			NavigationLink {
 				ArchiveView()
 					.odPageBackground()

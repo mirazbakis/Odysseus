@@ -45,7 +45,7 @@ enum ODPrefs {
 			ocspActionOnRevoked: RevokedAction.warn.rawValue,
 			ocspNotifyOnChange: true,
 			expiryReminders: true,
-			expiryWarningDays: 3,
+			expiryWarningDays: 30,
 			signingIdentity: SigningIdentityKind.certificate.rawValue,
 			appleIDAppendTeamID: true,
 			appleIDRemoveExtensions: true,
@@ -56,6 +56,7 @@ enum ODPrefs {
 			tintColor: ODTheme.moonlightHex,
 			// Semi-local server: works without the entitlements fully local needs.
 			"Feather.serverMethod": 1,
+			"Feather.ipFix": true,
 			interfaceStyle: 2 // dark
 		])
 	}

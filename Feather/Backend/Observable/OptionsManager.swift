@@ -18,7 +18,7 @@ class OptionsManager: ObservableObject {
 	init() {
 		if
 			let data = UserDefaults.standard.data(forKey: _key),
-			let savedOptions = try? JSONDecoder().decode(Options.self, from: data)
+			let savedOptions = Options.decode(from: data)
 		{
 			self.options = savedOptions
 		} else {
@@ -102,11 +102,15 @@ struct Options: Codable, Equatable {
 	var changeLanguageFilesForCustomDisplayName: Bool
 	/// If tweaks should be injected into all app extensions (PlugIns and Extensions)
 	var injectIntoExtensions: Bool
+	/// Keeps the app's own keychain groups, moved to the signing team
+	var mergeEntitlements: Bool
 
 	// MARK: Experiments
 	
 	/// Modifies app to support liquid glass
 	var experiment_supportLiquidGlass: Bool
+	/// Asks iOS 26 to keep the app's old look
+	var experiment_disableLiquidGlass: Bool
 	/// Modifies application to use ElleKit instead of CydiaSubstrate
 	var experiment_replaceSubstrateWithEllekit: Bool
 	
@@ -143,13 +147,15 @@ struct Options: Codable, Equatable {
 		gameMode: false,
 		ipadFullscreen: false,
 		removeURLScheme: false,
-		removeProvisioning: false,
+		removeProvisioning: true,
 		changeLanguageFilesForCustomDisplayName: false,
 		injectIntoExtensions: false,
+		mergeEntitlements: false,
 		
 		// MARK: Experiments
 		
 		experiment_supportLiquidGlass: false,
+		experiment_disableLiquidGlass: false,
 		experiment_replaceSubstrateWithEllekit: false,
 		
 		// MARK: Post Modifications
@@ -157,6 +163,21 @@ struct Options: Codable, Equatable {
 		post_installAppAfterSigned: true,
 		post_deleteAppAfterSigned: true
 	)
+	
+	/// Reads saved options over the defaults, so settings saved by an older
+	/// version aren't lost when a new option is added.
+	static func decode(from data: Data) -> Options? {
+		guard
+			let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+			let defaultData = try? JSONEncoder().encode(defaultOptions),
+			var merged = try? JSONSerialization.jsonObject(with: defaultData) as? [String: Any]
+		else {
+			return nil
+		}
+		merged.merge(saved) { _, saved in saved }
+		guard let data = try? JSONSerialization.data(withJSONObject: merged) else { return nil }
+		return try? JSONDecoder().decode(Options.self, from: data)
+	}
 	
 	// MARK: duplicate values are not recommended!
 

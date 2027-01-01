@@ -102,7 +102,14 @@ class ServerInstaller: Identifiable, ObservableObject {
 	}
 		
 	func getServerMethod() -> Int {
-		UserDefaults.standard.integer(forKey: "Feather.serverMethod")
+		Self.effectiveServerMethod
+	}
+	
+	/// Fully Local needs a valid certificate. Without one iOS never shows the
+	/// install prompt, so Semi Local is used instead.
+	static var effectiveServerMethod: Int {
+		let chosen = UserDefaults.standard.integer(forKey: "Feather.serverMethod")
+		return chosen == 0 && !hasValidCertificate ? 1 : chosen
 	}
 	
 	func getIPFix() -> Bool {

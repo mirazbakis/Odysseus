@@ -18,6 +18,7 @@ final class ODCatalogStore: ObservableObject {
 	@Published private(set) var catalog = ODCatalog()
 	@Published private(set) var isLoading = false
 
+	private var _loads = 0
 	private let _viewModel = SourcesViewModel.shared
 	private var _cancellables = Set<AnyCancellable>()
 
@@ -45,17 +46,36 @@ final class ODCatalogStore: ObservableObject {
 		rebuild()
 	}
 
+	private var _build: Task<Void, Never>?
+	private var _needsBuild = false
+
+	/// Builds the catalog in the background. Sources that arrive meanwhile go
+	/// into one more build instead of one each.
 	func rebuild() {
 		_lastSettingsSignature = _settingsSignature
-		let loaded = _viewModel.sources
-			.map { (source: $0.key, repository: $0.value) }
-			.sorted { ($0.source.name ?? "").localizedCaseInsensitiveCompare($1.source.name ?? "") == .orderedAscending }
-
-		catalog = ODCatalog.build(
-			from: loaded,
-			combineDuplicates: UserDefaults.standard.bool(forKey: ODPrefs.combineDuplicates),
-			hiddenSourceIDs: ODPrefs.hiddenSourceIDs
-		)
+		_needsBuild = true
+		guard _build == nil else { return }
+		_build = Task { @MainActor in
+			while _needsBuild {
+				_needsBuild = false
+				let input = _viewModel.sources
+					.map { source, repository in
+						ODCatalog.Input(
+							id: source.identifier ?? source.sourceURL?.absoluteString ?? "",
+							name: source.name,
+							iconURL: source.iconURL,
+							repository: repository
+						)
+					}
+					.sorted { ($0.name ?? "").localizedCaseInsensitiveCompare($1.name ?? "") == .orderedAscending }
+				let combine = UserDefaults.standard.bool(forKey: ODPrefs.combineDuplicates)
+				let hidden = ODPrefs.hiddenSourceIDs
+				catalog = await Task.detached(priority: .userInitiated) {
+					ODCatalog.build(from: input, combineDuplicates: combine, hiddenSourceIDs: hidden)
+				}.value
+			}
+			_build = nil
+		}
 	}
 
 	/// Loads every source. With `force`, re-downloads all of them.
@@ -65,10 +85,15 @@ final class ODCatalogStore: ObservableObject {
 			rebuild()
 			return
 		}
+		_loads += 1
 		isLoading = true
 		await _viewModel.fetchSources(sources, refresh: force)
-		isLoading = false
-		rebuild()
+		if catalog.isEmpty {
+			rebuild()
+			await _build?.value
+		}
+		_loads -= 1
+		isLoading = _loads > 0
 	}
 
 	/// Refreshes when the auto-refresh interval has passed.

@@ -96,6 +96,7 @@ extension Storage {
 	}
 
 	func deleteSource(for source: AltSource) {
+		ODSourceCache.remove(source.sourceURL)
 		context.delete(source)
 		saveContext()
 	}

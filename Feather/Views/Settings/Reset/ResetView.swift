@@ -156,6 +156,7 @@ extension ResetView {
 	
 	static func clearNetworkCache() {
 		URLCache.shared.removeAllCachedResponses()
+		ODSourceCache.removeAll()
 		HTTPCookieStorage.shared.removeCookies(since: Date.distantPast)
 		
 		if let dataCache = ImagePipeline.shared.configuration.dataCache as? DataCache {

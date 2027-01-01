@@ -7,7 +7,6 @@
 
 import SwiftUI
 import NimbleViews
-import Zsign
 
 // MARK: - View
 struct LibraryInfoView: View {
@@ -57,6 +56,13 @@ extension LibraryInfoView {
 				_infoCell(.localized("Identifier"), desc: id)
 			}
 			
+			if
+				let url = Storage.shared.getAppDirectory(for: app),
+				let minimum = Bundle(url: url)?.object(forInfoDictionaryKey: "MinimumOSVersion") as? String
+			{
+				_infoCell(.localized("Minimum iOS"), desc: minimum)
+			}
+			
 			if let date = app.date {
 				_infoCell(.localized("Date Added"), desc: date.formatted())
 			}
@@ -92,6 +98,28 @@ extension LibraryInfoView {
 			NavigationLink(.localized("Dylibs")) {
 				SigningDylibView(app: app, options: .constant(nil))
 			}
+			NavigationLink(.localized("Entitlements")) {
+				_entitlements(for: app)
+			}
+		}
+	}
+	
+	@ViewBuilder
+	private func _entitlements(for app: AppInfoPresentable) -> some View {
+		if
+			let url = Storage.shared.getAppDirectory(for: app),
+			let executable = Bundle(url: url)?.executableURL,
+			let data = LCGetMachOEntitlements(executable.path),
+			let entitlements = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+			!entitlements.isEmpty
+		{
+			CertificatesInfoEntitlementView(entitlements: entitlements.mapValues { AnyCodable($0) })
+		} else {
+			ODEmptyStateView(
+				systemImage: "doc.plaintext",
+				title: .localized("No entitlements"),
+				message: .localized("This app's main file has none, or isn't signed.")
+			)
 		}
 	}
 	

@@ -209,12 +209,14 @@ enum ODExpiryReminderScheduler {
 			)
 		}
 
+		// Apple ID apps only last 7 days, so 30 days ahead would never come.
+		let appDays = min(days, 3)
 		for (uuid, info) in ODAppleIDSignedApps.shared.all() {
 			ODNotifications.post(
 				title: .localized("App expiring soon"),
-				body: .localized("%@ (signed with your Apple ID) expires in %lld days. Sign it again to keep using it.", arguments: info.name, days),
+				body: .localized("%@ (signed with your Apple ID) expires in %lld days. Sign it again to keep using it.", arguments: info.name, appDays),
 				id: "expiry.app.\(uuid)",
-				at: info.expiration.addingTimeInterval(-Double(days) * 86_400)
+				at: info.expiration.addingTimeInterval(-Double(appDays) * 86_400)
 			)
 		}
 	}

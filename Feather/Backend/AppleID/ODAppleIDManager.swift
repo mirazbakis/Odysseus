@@ -68,6 +68,7 @@ enum ODAppleIDError: LocalizedError {
 	case cancelled
 	case signInPaused(Int)
 	case passwordOrAnisette
+	case unknownAppleID
 	case locked
 	case rateLimited
 	case allServersFailed(String)
@@ -78,6 +79,8 @@ enum ODAppleIDError: LocalizedError {
 			return .localized("Odysseus paused sign-ins for this Apple ID to help keep it from being locked. Try again in %@ min.", arguments: String(minutes))
 		case .passwordOrAnisette:
 			return .localized("Apple turned down the sign-in. Apple answers the same way for a wrong password and for anisette data it won't accept, so check your Apple ID and password, then pick a different anisette server in Settings → Apple ID. Too many failed tries can lock your account.")
+		case .unknownAppleID:
+			return .localized("Apple doesn't know this Apple ID. Check the address for a typo. Your password wasn't checked.")
 		case .locked:
 			return .localized("Apple says this Apple ID is locked. Unlock it at iforgot.apple.com, then sign in again.")
 		case .rateLimited:
@@ -224,46 +227,64 @@ final class ODAppleIDManager: ObservableObject {
 		var authSession: AuthSession?
 		var failures: [String] = []
 		var refused = false
-		for (index, server) in servers.enumerated() {
+		// Servers whose identity was refused along with the password.
+		var refusedServers: [URL] = []
+		servers: for (index, server) in servers.enumerated() {
 			let isLast = index + 1 == servers.count
-			do {
-				let anisette = try await ODAnisetteServers.fetch(from: server)
-				authSession = try await _portal.authenticate(
-					appleID: appleID,
-					password: password,
-					anisetteData: anisette,
-					xcodeVersion: Self.xcodeVersion,
-					machinePassword: nil,
-					accountRepairHandler: DeveloperPortal.defaultAccountRepairHandler,
-					verificationHandler: verification
-				)
-				UserDefaults.standard.set(server.absoluteString, forKey: ODAnisetteServers.sessionServerKey)
-				ODSignInPause.clear()
-				break
-			} catch {
-				let host = server.host ?? server.absoluteString
-				Logger.misc.error("Apple ID sign-in with \(host) failed: \(error.localizedDescription)")
-				switch ODSignInFailure.classify(error) {
-				case .passwordOrAnisette:
-					refused = true
-					failures.append("\(host): \(error.localizedDescription)")
-					if isLast {
-						ODSignInPause.recordRejection(appleID, pauseNow: false)
-						throw ODAppleIDError.passwordOrAnisette
+			for attempt in 1...ODSignInFailure.identitiesPerServer {
+				do {
+					let anisette = try await ODAnisetteServers.fetch(from: server)
+					authSession = try await _portal.authenticate(
+						appleID: appleID,
+						password: password,
+						anisetteData: anisette,
+						xcodeVersion: Self.xcodeVersion,
+						machinePassword: nil,
+						accountRepairHandler: DeveloperPortal.defaultAccountRepairHandler,
+						verificationHandler: verification
+					)
+					UserDefaults.standard.set(server.absoluteString, forKey: ODAnisetteServers.sessionServerKey)
+					ODSignInPause.clear()
+					break servers
+				} catch {
+					let host = server.host ?? server.absoluteString
+					Logger.misc.error("Apple ID sign-in with \(host) failed: \(error.localizedDescription)")
+					switch ODSignInFailure.classify(error) {
+					case .identityRefused:
+						ODAnisetteServers.forgetIdentity(for: server)
+						if attempt < ODSignInFailure.identitiesPerServer { continue }
+						failures.append("\(host): \(error.localizedDescription)")
+						if isLast {
+							if refused { ODSignInPause.recordRejection(appleID, pauseNow: false) }
+							throw ODAppleIDError.allServersFailed(failures.joined(separator: "\n"))
+						}
+					case .unknownAppleID:
+						throw ODAppleIDError.unknownAppleID
+					case .passwordOrAnisette:
+						refused = true
+						refusedServers.append(server)
+						failures.append("\(host): \(error.localizedDescription)")
+						if isLast {
+							ODSignInPause.recordRejection(appleID, pauseNow: false)
+							// Could be the identities, so the next sign-in makes new ones.
+							refusedServers.forEach { ODAnisetteServers.forgetIdentity(for: $0) }
+							throw ODAppleIDError.passwordOrAnisette
+						}
+					case .locked:
+						ODSignInPause.recordRejection(appleID, pauseNow: true)
+						throw ODAppleIDError.locked
+					case .rateLimited:
+						ODSignInPause.recordRejection(appleID, pauseNow: true)
+						throw ODAppleIDError.rateLimited
+					case .anisette where !isLast:
+						failures.append("\(host): \(error.localizedDescription)")
+					case .anisette, .other:
+						if refused { ODSignInPause.recordRejection(appleID, pauseNow: false) }
+						if failures.isEmpty { throw error }
+						failures.append("\(host): \(error.localizedDescription)")
+						throw ODAppleIDError.allServersFailed(failures.joined(separator: "\n"))
 					}
-				case .locked:
-					ODSignInPause.recordRejection(appleID, pauseNow: true)
-					throw ODAppleIDError.locked
-				case .rateLimited:
-					ODSignInPause.recordRejection(appleID, pauseNow: true)
-					throw ODAppleIDError.rateLimited
-				case .anisette where !isLast:
-					failures.append("\(host): \(error.localizedDescription)")
-				case .anisette, .other:
-					if refused { ODSignInPause.recordRejection(appleID, pauseNow: false) }
-					if failures.isEmpty { throw error }
-					failures.append("\(host): \(error.localizedDescription)")
-					throw ODAppleIDError.allServersFailed(failures.joined(separator: "\n"))
+					continue servers
 				}
 			}
 		}

@@ -18,7 +18,7 @@ struct ODInstallSheet: View {
 
 	@AppStorage("Feather.useShareSheetForArchiving") private var _useShareSheet: Bool = false
 	@AppStorage("Feather.installationMethod") private var _installationMethod: Int = 0
-	@AppStorage("Feather.serverMethod") private var _serverMethod: Int = 0
+	private var _serverMethod: Int { ServerInstaller.effectiveServerMethod }
 	@State private var _isWebviewPresenting = false
 	@State private var progressTask: Task<Void, Never>?
 
@@ -27,9 +27,14 @@ struct ODInstallSheet: View {
 	@StateObject var installer: ServerInstaller
 
 	@State var isSharing: Bool
+	/// Apps waiting to be installed after this one.
+	var remaining: Int
+	var onStop: (() -> Void)?
 
-	init(app: AppInfoPresentable, isSharing: Bool = false) {
+	init(app: AppInfoPresentable, isSharing: Bool = false, remaining: Int = 0, onStop: (() -> Void)? = nil) {
 		self.app = app
+		self.remaining = remaining
+		self.onStop = onStop
 		self.isSharing = isSharing
 		let viewModel = InstallerStatusViewModel(isIdevice: UserDefaults.standard.integer(forKey: "Feather.installationMethod") == 1)
 		self._viewModel = StateObject(wrappedValue: viewModel)
@@ -60,7 +65,20 @@ struct ODInstallSheet: View {
 
 			Spacer()
 
-			if viewModel.isCompleted {
+			if remaining > 0 {
+				HStack {
+					Text(verbatim: .localized("%lld more after this", arguments: remaining))
+						.foregroundStyle(.secondary)
+					Spacer()
+					Button(.localized("Stop")) {
+						onStop?()
+						dismiss()
+					}
+				}
+				.font(.subheadline)
+				.padding(.horizontal, 24)
+				.padding(.bottom, 24)
+			} else if viewModel.isCompleted {
 				Button {
 					UIApplication.openApp(with: app.identifier ?? "")
 				} label: {
@@ -81,6 +99,12 @@ struct ODInstallSheet: View {
 		.onReceive(viewModel.$status) { newStatus in
 			if case .completed = newStatus {
 				ODTheme.success()
+				if remaining > 0 {
+					Task { @MainActor in
+						try? await Task.sleep(nanoseconds: 900_000_000)
+						dismiss()
+					}
+				}
 			}
 
 			if _installationMethod == 0 {

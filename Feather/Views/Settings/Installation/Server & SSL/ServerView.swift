@@ -53,6 +53,7 @@ struct ServerView: View {
 	private let _serverMethods: [String] = [.localized("Fully Local"), .localized("Semi Local")]
 	
 	private let _dataService = NBFetchService()
+	@State private var _certificateExpiration = ServerInstaller.certificateExpiration
 	private let _serverPackUrl = "https://backloop.dev/pack.json"
 	
 	// MARK: Body
@@ -66,6 +67,10 @@ struct ServerView: View {
 				}
 				Toggle(.localized("Only use localhost address"), systemImage: "lifepreserver", isOn: $_ipFix)
 					.disabled(_serverMethod != 1)
+			} footer: {
+				if _serverMethod == 0, (_certificateExpiration ?? .distantPast) <= Date() {
+					Text(.localized("The certificate for Fully Local has expired or is missing, so Semi Local is used until a new one is available."))
+				}
 			}
 			
 			Section {
@@ -73,9 +78,12 @@ struct ServerView: View {
 					FR.downloadSSLCertificates(from: _serverPackUrl) { success in
 						if success {
 							DispatchQueue.main.async {
+								_certificateExpiration = ServerInstaller.certificateExpiration
 								UIAlertController.showAlertWithOk(
 									title: .localized("SSL Certificates"),
-									message: .localized("Certificates updated successfully.")
+									message: ServerInstaller.hasValidCertificate
+										? .localized("Certificates updated successfully.")
+										: .localized("The newest certificate available has already expired. Semi Local is used instead.")
 								)
 							}
 						} else {

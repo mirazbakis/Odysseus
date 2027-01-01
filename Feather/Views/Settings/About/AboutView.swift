@@ -56,7 +56,7 @@ struct AboutView: View {
 			.listRowBackground(EmptyView())
 			
 			Section {
-				Text(verbatim: "An app by mbakis. Odysseus is based on Feather by Samara and FreeSign by Frizzle, and is licensed under the GPL-3.0. Apple ID signing uses SideSign from SideStore, licensed under the AGPL-3.0. Source code: github.com/mirazbakis/Odysseus")
+				Text(verbatim: "Odysseus by Miraz Bakis. It is based on Feather by Samara and FreeSign by Frizzle, and is licensed under the GPL-3.0. Apple ID signing uses SideSign from SideStore, licensed under the AGPL-3.0. Source code: github.com/mirazbakis/Odysseus")
 					.font(.footnote)
 					.foregroundStyle(.secondary)
 			}

@@ -1,33 +1,36 @@
 {
   "name": "Odysseus",
   "identifier": "com.mirazbakis.odysseus-repo",
-  "iconURL": "https://raw.githubusercontent.com/mirazbakis/Odysseus/main/Images/logo.png",
+  "iconURL": "https://raw.githubusercontent.com/mirazbakis/Odysseus/master/Images/logo.png",
   "website": "https://github.com/mirazbakis/Odysseus",
   "tintColor": "B8CCF0",
   "apps": [
     {
       "name": "Odysseus",
       "bundleIdentifier": "com.mirazbakis.Odysseus",
-      "developerName": "mbakis",
-      "iconURL": "https://raw.githubusercontent.com/mirazbakis/Odysseus/main/Images/logo.png",
+      "developerName": "Miraz Bakis",
+      "iconURL": "https://raw.githubusercontent.com/mirazbakis/Odysseus/master/Images/logo.png",
       "localizedDescription": "An on-device app store and signer. Browse apps from your sources, sign them with your own certificate or Apple ID, and install them on your iPhone or iPad. Based on Feather and FreeSign.",
       "subtitle": "Your sources. Your certificate. Your apps.",
       "tintColor": "B8CCF0",
       "category": "utilities",
       "versions": [
         {
-          "version": "1.0.0",
-          "date": "2026-10-06T00:00:00Z",
+          "version": "1.0",
+          "date": "2027-01-01T00:00:00Z",
           "size": 0,
-          "downloadURL": "https://github.com/mirazbakis/Odysseus/releases/download/v1.0.0/Odysseus.ipa"
+          "downloadURL": "https://github.com/mirazbakis/Odysseus/releases/download/v1.0/Odysseus.ipa"
         }
       ],
       "appPermissions": {},
-      "screenshotURLs": [],
-      "version": "1.0.0",
-      "versionDate": "2026-10-06T00:00:00Z",
+      "screenshotURLs": [
+        "https://raw.githubusercontent.com/mirazbakis/Odysseus/master/Images/discover.png",
+        "https://raw.githubusercontent.com/mirazbakis/Odysseus/master/Images/files.png"
+      ],
+      "version": "1.0",
+      "versionDate": "2027-01-01T00:00:00Z",
       "size": 0,
-      "downloadURL": "https://github.com/mirazbakis/Odysseus/releases/download/v1.0.0/Odysseus.ipa"
+      "downloadURL": "https://github.com/mirazbakis/Odysseus/releases/download/v1.0/Odysseus.ipa"
     }
   ],
   "news": []

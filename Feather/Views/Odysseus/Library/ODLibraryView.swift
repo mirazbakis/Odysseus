@@ -9,6 +9,7 @@
 import SwiftUI
 import CoreData
 import NimbleViews
+import UniformTypeIdentifiers
 
 struct ODLibraryView: View {
 	@StateObject private var _downloadManager = DownloadManager.shared
@@ -27,6 +28,12 @@ struct ODLibraryView: View {
 	@State private var _importURL = ""
 	@State private var _isAddingCertificate = false
 	@State private var _workingUUIDs: Set<String> = []
+	@ObservedObject private var _pipeline = ODSignPipeline.shared
+	@ObservedObject private var _updates = ODUpdates.shared
+	@State private var _editMode: EditMode = .inactive
+	@State private var _selection: Set<String> = []
+	@State private var _isConfirmingDelete = false
+	@State private var _isShowingFiles = false
 
 	@FetchRequest(
 		entity: Signed.entity(),
@@ -75,8 +82,8 @@ struct ODLibraryView: View {
 
 	var body: some View {
 		NavigationStack {
-			List {
-				if _searchText.isEmpty {
+			List(selection: $_selection) {
+				if _searchText.isEmpty, !_isSelecting {
 					Section {
 						ODCertificateStatusCard(
 							certificate: _selectedCert,
@@ -94,6 +101,9 @@ struct ODLibraryView: View {
 								.listRowSeparator(.hidden)
 						}
 					}
+
+					_refreshSection
+					_updateSection
 				}
 
 				if _scope == .all || _scope == .signed, !_signedApps.isEmpty {
@@ -141,9 +151,20 @@ struct ODLibraryView: View {
 			.listStyle(.insetGrouped)
 			.odPageBackground()
 			.navigationTitle(.localized("Library"))
+			.environment(\.editMode, $_editMode)
+			.confirmationDialog(
+				.localized("Delete the selected apps from your Library?"),
+				isPresented: $_isConfirmingDelete,
+				titleVisibility: .visible
+			) {
+				Button(.localized("Delete"), role: .destructive, action: _deleteSelected)
+			}
 			.searchable(text: $_searchText, prompt: Text(.localized("Search your apps")))
 			.toolbar {
 				ToolbarItem(placement: .topBarLeading) {
+					if _isSelecting {
+						Button(.localized("Done"), action: _endSelecting)
+					} else {
 					Menu {
 						Picker(.localized("Show"), selection: $_scope) {
 							ForEach(Scope.allCases) { scope in
@@ -153,15 +174,26 @@ struct ODLibraryView: View {
 					} label: {
 						Image(systemName: _scope == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
 					}
+					}
 				}
 				ToolbarItem(placement: .topBarTrailing) {
+					if _isSelecting {
+						_selectionMenu
+					} else {
 					Menu {
 						Button(.localized("Import from Files"), systemImage: "folder") { _isImporting = true }
 						Button(.localized("Import from Link"), systemImage: "link") { _isImportingURL = true }
 						Divider()
 						Button(.localized("Add Certificate"), systemImage: "person.text.rectangle") { _isAddingCertificate = true }
+						Divider()
+						Button(.localized("File Manager"), systemImage: "folder.badge.gearshape") { _isShowingFiles = true }
+						Button(.localized("Select Apps"), systemImage: "checkmark.circle") {
+							withAnimation { _editMode = .active }
+						}
+						.disabled(_signed.isEmpty && _imported.isEmpty)
 					} label: {
 						Image(systemName: "plus")
+					}
 					}
 				}
 			}
@@ -176,13 +208,23 @@ struct ODLibraryView: View {
 			.fullScreenCover(item: $_signingApp) { app in
 				SigningView(app: app.base)
 			}
+			.sheet(isPresented: $_isShowingFiles) {
+				NavigationStack {
+					ODFilesView()
+						.toolbar {
+							ToolbarItem(placement: .cancellationAction) {
+								Button(.localized("Close")) { _isShowingFiles = false }
+							}
+						}
+				}
+			}
 			.sheet(isPresented: $_isAddingCertificate) {
 				CertificatesAddView()
 					.presentationDetents([.medium, .large])
 			}
 			.sheet(isPresented: $_isImporting) {
 				FileImporterRepresentableView(
-					allowedContentTypes: [.ipa, .tipa],
+					allowedContentTypes: UTType.ipaFiles,
 					allowsMultipleSelection: true,
 					onDocumentsPicked: { urls in
 						for url in urls {
@@ -209,6 +251,152 @@ struct ODLibraryView: View {
 				Text(.localized("Paste a direct link to an .ipa file."))
 			}
 		}
+	}
+
+	// MARK: Updates and refresh
+	/// Apps signed with the Apple ID, without older copies of the same app.
+	private var _refreshable: [String] {
+		var seen = Set<String>()
+		return _signed.compactMap { app in
+			guard
+				let uuid = app.uuid,
+				ODAppleIDSignedApps.shared.info(for: uuid) != nil,
+				seen.insert(app.identifier ?? uuid).inserted
+			else {
+				return nil
+			}
+			return uuid
+		}
+	}
+
+	@ViewBuilder
+	private var _refreshSection: some View {
+		let apps = _refreshable
+		if _appleID.isSignedIn, !apps.isEmpty {
+			Section {
+				Button {
+					Task { await _pipeline.refresh(apps) }
+				} label: {
+					Label(.localized("Refresh All"), systemImage: "arrow.clockwise")
+				}
+				.disabled(_pipeline.bulkProgress != nil)
+				.listRowBackground(ODTheme.navy)
+			} footer: {
+				Text(.localized("Signs your Apple ID apps for another 7 days and installs them again. Your data stays."))
+			}
+		}
+	}
+
+	@ViewBuilder
+	private var _updateSection: some View {
+		if !_updates.updates.isEmpty {
+			Section {
+				ForEach(_updates.updates) { update in
+					HStack(spacing: 14) {
+						ODRemoteIcon(url: update.app.iconURL, size: 44)
+						VStack(alignment: .leading, spacing: 3) {
+							Text(update.name)
+								.font(.system(.body, design: .rounded).weight(.semibold))
+								.lineLimit(1)
+							Text(verbatim: "\(update.currentVersion) → \(update.newVersion) · \(update.sourceName)")
+								.font(.caption)
+								.foregroundStyle(.secondary)
+								.lineLimit(1)
+						}
+						.frame(maxWidth: .infinity, alignment: .leading)
+
+						if _isUpdating(update) {
+							ProgressView().controlSize(.small)
+						} else {
+							Button {
+								_pipeline.update([update])
+							} label: {
+								Text(.localized("Update")).textCase(.uppercase)
+							}
+							.buttonStyle(ODCapsuleButtonStyle(filled: true))
+						}
+					}
+					.padding(.vertical, 4)
+					.listRowBackground(ODTheme.navy)
+				}
+			} header: {
+				HStack {
+					Text(.localized("Updates"))
+					Spacer()
+					if _updates.updates.count > 1 {
+						Button(.localized("Update All")) {
+							_pipeline.update(_updates.updates.filter { !_isUpdating($0) })
+						}
+						.font(.footnote.weight(.semibold))
+						.textCase(nil)
+					}
+				}
+			}
+		}
+	}
+
+	private func _isUpdating(_ update: ODAppUpdate) -> Bool {
+		switch _pipeline.phases[update.app.currentUniqueId] {
+		case .downloading, .signing: return true
+		default: return false
+		}
+	}
+
+	// MARK: Selecting
+	private var _isSelecting: Bool { _editMode.isEditing }
+
+	private var _visibleUUIDs: [String] {
+		var apps: [AppInfoPresentable] = []
+		if _scope == .all || _scope == .signed { apps += _signedApps }
+		if _scope == .all || _scope == .downloaded { apps += _downloadedApps }
+		if _scope == .all || _scope == .imported { apps += _importedApps }
+		return apps.compactMap(\.uuid)
+	}
+
+	@ViewBuilder
+	private var _selectionMenu: some View {
+		let unsigned = _imported.compactMap(\.uuid).filter(_selection.contains)
+		let signed = _signed.compactMap(\.uuid).filter(_selection.contains)
+		Menu {
+			Button(.localized("Select All"), systemImage: "checkmark.circle") {
+				_selection = Set(_visibleUUIDs)
+			}
+			Divider()
+			if !unsigned.isEmpty {
+				Button(.localized("Sign & Install"), systemImage: "signature") {
+					_endSelecting()
+					Task { await _pipeline.signAndInstallAll(unsigned) }
+				}
+				.disabled(_pipeline.bulkProgress != nil)
+			}
+			if !signed.isEmpty {
+				Button(.localized("Install"), systemImage: "arrow.down.circle") {
+					_endSelecting()
+					signed.forEach { _pipeline.install(signedUUID: $0) }
+				}
+			}
+			if !_selection.isEmpty {
+				Button(.localized("Delete"), systemImage: "trash", role: .destructive) {
+					_isConfirmingDelete = true
+				}
+			}
+		} label: {
+			Image(systemName: "ellipsis.circle")
+		}
+	}
+
+	private func _endSelecting() {
+		withAnimation {
+			_editMode = .inactive
+			_selection = []
+		}
+	}
+
+	private func _deleteSelected() {
+		_selection
+			.compactMap { Storage.shared.app(uuid: $0) }
+			.forEach { Storage.shared.deleteApp(for: $0) }
+		_endSelecting()
 	}
 
 	// MARK: Header
@@ -243,7 +431,9 @@ struct ODLibraryView: View {
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)
 
-			if _workingUUIDs.contains(uuid) {
+			if _isSelecting {
+				EmptyView()
+			} else if _workingUUIDs.contains(uuid) {
 				ProgressView()
 					.controlSize(.small)
 			} else {
@@ -263,6 +453,7 @@ struct ODLibraryView: View {
 		}
 		.padding(.vertical, 4)
 		.listRowBackground(ODTheme.navy)
+		.tag(uuid)
 		.contextMenu { _menu(app) }
 		.swipeActions {
 			Button(role: .destructive) {
@@ -279,7 +470,7 @@ struct ODLibraryView: View {
 		let appleIDInfo = ODAppleIDSignedApps.shared.info(for: app.uuid)
 		HStack(spacing: 6) {
 			if let appleIDInfo {
-				ODExpiryPill(expiration: appleIDInfo.expiration)
+				ODExpiryPill(expiration: appleIDInfo.expiration, maxWarningDays: 3)
 				ODPill(text: .localized("Apple ID"), color: Color.accentColor, icon: "person.crop.circle.fill")
 			} else if let cert {
 				let status = _statusStore.result(for: cert)
@@ -301,6 +492,11 @@ struct ODLibraryView: View {
 			}
 			Button(.localized("Install"), systemImage: "arrow.down.circle") {
 				_installApp = AnyApp(base: app)
+			}
+			if let uuid = app.uuid, _appleID.isSignedIn, ODAppleIDSignedApps.shared.info(for: uuid) != nil {
+				Button(.localized("Refresh"), systemImage: "arrow.clockwise") {
+					Task { await _pipeline.refresh([uuid]) }
+				}
 			}
 			Button(.localized("Sign Again…"), systemImage: "signature") {
 				_signingApp = AnyApp(base: app)

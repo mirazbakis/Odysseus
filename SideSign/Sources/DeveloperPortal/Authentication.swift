@@ -311,6 +311,8 @@ public extension DeveloperPortal {
             "X-MMe-Client-Info": anisetteData.clientInfo,
             "Accept": "*/*",
             "User-Agent": h.grandSlam.userAgent,
+            "X-Apple-I-Client-Bundle-Id": Constants.GrandSlam.clientBundleID,
+            "X-Apple-Client-App-Name": Constants.GrandSlam.clientAppName,
             "Connection": "close"
         ]
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
@@ -319,9 +321,15 @@ public extension DeveloperPortal {
             verboseLog("[SideSign] sendAuthenticationRequest HTTP headers: \(prettyJSONString(from: sanitizeHeadersForLogging(allHeaders)))")
         }
 
-        let (data, response): (Data, URLResponse)
+        var (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
+            // Apple's sign-in server often answers 503 for a moment.
+            for delay in [1, 2, 4, 8] as [UInt64] where (response as? HTTPURLResponse)?.statusCode == 503 {
+                debugLog("[SideSign] Auth endpoint returned 503, retrying in \(delay)s")
+                try await Task.sleep(nanoseconds: delay * 1_000_000_000)
+                (data, response) = try await session.data(for: request)
+            }
         } catch {
             debugLog("[SideSign] sendAuthenticationRequest network error: \(error)")
             throw error
@@ -329,6 +337,10 @@ public extension DeveloperPortal {
 
         let httpResponse = response as? HTTPURLResponse
         let statusCode = httpResponse?.statusCode ?? 0
+
+        guard statusCode != 503 else {
+            throw ServerError.underlyingError(code: 503, message: "Apple's sign-in server is busy (503). Wait about 10 minutes, then try again.")
+        }
 
         guard !data.isEmpty else {
             debugLog("[SideSign] Auth endpoint returned 0 bytes (HTTP \(statusCode))")
